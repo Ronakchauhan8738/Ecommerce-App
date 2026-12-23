@@ -367,7 +367,15 @@ function Account() {
   };
 
   // Sign out
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await apiClient.post('auth/logout');
+    } catch (error) {
+      if (error.response?.status !== 401) {
+        notify({ severity: 'error', message: 'Unable to revoke your session. Please try again.' });
+        return;
+      }
+    }
     const prevUserId = getCurrentUserId();
     clearUserSessionData(prevUserId);
     localStorage.removeItem('MERNEcommerceToken');

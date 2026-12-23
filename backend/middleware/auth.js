@@ -1,18 +1,24 @@
 const jwt = require('jsonwebtoken');
-const JWT_SECRET = process.env.JWT_SECRET;
+const User = require('../models/user');
 
-// Authentication middleware for protected routes
-module.exports = function (req, res, next) {
+module.exports = async function auth(req, res, next) {
   const token = req.header('x-auth-token');
-  if (!token) {
-    return res.status(401).json({ msg: 'No token, authorization denied' });
-  }
-
+  if (!token) return res.status(401).json({ msg: 'No token, authorization denied' });
+  let decoded;
   try {
-    const decoded = jwt.verify(token, JWT_SECRET);
-    req.user = decoded.user;
+    decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+    if (!decoded.user?.id) throw new Error('Missing user');
+  } catch (error) {
+    return res.status(401).json({ msg: 'Token is not valid' });
+  }
+  try {
+    const user = await User.findById(decoded.user.id).select('disabled sessionVersion');
+    if (!user || user.disabled || (decoded.user.sessionVersion || 0) !== (user.sessionVersion || 0)) {
+      return res.status(401).json({ msg: 'Session has expired. Please sign in again.' });
+    }
+    req.user = { id: decoded.user.id };
     next();
-  } catch (err) {
-    res.status(401).json({ msg: 'Token is not valid' });
+  } catch (error) {
+    next(error);
   }
 };

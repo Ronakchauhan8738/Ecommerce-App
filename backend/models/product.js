@@ -61,7 +61,7 @@ const productSchema = new mongoose.Schema({
 const PINECONE_SYNC_FIELDS = ['name', 'description', 'category', 'brand', 'price', 'image'];
 
 productSchema.pre('save', function(next) {
-    this._shouldSyncPinecone = this.isNew || PINECONE_SYNC_FIELDS.some(field => this.isModified(field));
+    this._shouldSyncPinecone = !this.$locals.deferVectorSync && (this.isNew || PINECONE_SYNC_FIELDS.some(field => this.isModified(field)));
     next();
 });
 

@@ -70,7 +70,8 @@ connectDB();
 
 // Middleware
 app.use(cors());
-app.use(express.json());
+app.post('/api/razorpay/webhook', express.raw({ type: 'application/json', limit: '256kb' }), require('./routes/paymentWebhook'));
+app.use(express.json({ limit: '256kb' }));
 app.use(express.urlencoded({ extended: true }));
 
 // Redirect root to /api-docs
@@ -81,6 +82,13 @@ app.get('/', (req, res) => {
 // Setup Swagger UI with customized title
 setupSwaggerJson(app); // serves /api-docs/swagger.json
 setupSwaggerUi(app);
+
+app.get('/health', (req, res) => res.json({ status: 'ok' }));
+app.get('/ready', (req, res) => {
+  const ready = mongoose.connection.readyState === 1;
+  res.status(ready ? 200 : 503).json({ ready });
+});
+app.use('/api/admin', require('./routes/admin'));
 
 // Routes
 app.use('/api/products', productRoutes);
@@ -95,3 +103,7 @@ app.use('/api/cart', require('./routes/cart'));
 app.use('/api/wishlist', require('./routes/wishlist'));
 
 module.exports = app;
+
+app.use((error, req, res, next) => {
+  res.status(error.status || 500).json({ error: error.status ? error.message : 'Request failed' });
+});

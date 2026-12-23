@@ -40,7 +40,7 @@ function Register() {
       mergeGuestCartWithUserCart();
 
       notifyAuthChange('register');
-      notify({ severity: 'success', message: response.data.emailSent ? 'Account created! Please verify your email with the OTP sent.' : 'Account created! Check below or server terminal for verification OTP.' });
+      notify({ severity: 'success', message: response.data.emailSent ? 'Account created! Please verify your email with the OTP sent.' : response.data.devOtp ? 'Account created! Use the development code shown on the verification page.' : 'Account created, but email delivery is unavailable.' });
       navigate(`/verify-email?email=${encodeURIComponent(email)}&redirect=${encodeURIComponent(redirectTarget)}`, {
         replace: true,
         state: {

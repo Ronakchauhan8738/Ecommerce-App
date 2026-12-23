@@ -118,6 +118,10 @@ async function sendOtpEmail(to, otp, name = 'there') {
   const transport = getTransporter();
   const from = process.env.SMTP_FROM || process.env.EMAIL_FROM || process.env.SMTP_USER || process.env.EMAIL_USER || 'noreply@fusion-electronics.com';
 
+  if (!transport && !(process.env.NODE_ENV === 'development' && process.env.ALLOW_DEV_OTP === 'true')) {
+    return { sent: false, isDev: false, reason: 'SMTP is not configured.' };
+  }
+
   if (!transport) {
     // Isolated local development fallback when SMTP credentials are not configured
     console.log('\n' + '='.repeat(60));

@@ -1,5 +1,6 @@
 require('dotenv').config();
 const express = require('express');
+const mongoose = require('mongoose');
 const router = express.Router();
 const Product = require('../models/product');
 
@@ -207,6 +208,7 @@ const getMongoIdFromMatch = match => {
 };
 
 const pineconeSimilarRecommendations = async (product, limit = 5) => {
+  if (!process.env.PINECONE_API_KEY || !process.env.PINECONE_HOST) return [];
   const baseId = toIdString(product.pineconeId || product._id);
   if (!baseId) return [];
 
@@ -248,6 +250,7 @@ const pineconeSimilarRecommendations = async (product, limit = 5) => {
 };
 
 const pineconeGroupRecommendations = async (products, limit = 10) => {
+  if (!process.env.PINECONE_API_KEY || !process.env.PINECONE_HOST) return [];
   if (!products.length) return [];
 
   try {

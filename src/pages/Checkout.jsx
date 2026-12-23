@@ -1,11 +1,9 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import CheckoutForm from '../components/CheckoutForm';
 import RazorpayCheckout from '../components/RazorpayCheckout';
 import CheckoutAddressSection from '../components/CheckoutAddressSection';
 import {
   Typography,
-  CircularProgress,
   Container,
   Paper,
   Stack,
@@ -32,16 +30,10 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import ShoppingBagIcon from '@mui/icons-material/ShoppingBag';
 import CreditCardIcon from '@mui/icons-material/CreditCard';
 import AccountBalanceWalletIcon from '@mui/icons-material/AccountBalanceWallet';
-import { useNotifier } from '../context/NotificationProvider';
-import { apiClient, withRetry } from '../services/apiClient';
-import { setUserItem, getAuthToken } from '../utils/userStorage';
+import { getAuthToken } from '../utils/userStorage';
 
 function Checkout({ cartItems = [], onOrderComplete }) {
   const navigate = useNavigate();
-  const [orderCreated, setOrderCreated] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
-  const [loading, setLoading] = useState(false);
-  const { notify } = useNotifier();
 
   const [showCartSummary, setShowCartSummary] = useState(false);
   const [selectedItems, setSelectedItems] = useState(() => {
@@ -134,91 +126,11 @@ function Checkout({ cartItems = [], onOrderComplete }) {
   }
 
 
-  // Existing card payment handler (unchanged)
-  const handleSubmit = async formData => {
-    if (!selectedItems.size) {
-      notify({ severity: 'warning', message: 'Select at least one item before checking out.' });
-      return;
-    }
-
-    const itemsToPurchase = cartItems.filter(item => {
-      const id = item._id || item.id;
-      return id && selectedItems.has(id);
-    });
-
-    if (!itemsToPurchase.length) {
-      notify({ severity: 'warning', message: 'Selected items are unavailable. Please refresh your cart.' });
-      return;
-    }
-
-    setLoading(true);
-    setErrorMessage('');
-
-    try {
-      const orderPayload = {
-        ...formData,
-        items: itemsToPurchase
-          .map(item => ({
-            productId: item._id || item.id,
-            quantity: item.quantity || 1,
-          }))
-          .filter(item => item.productId),
-      };
-
-      if (!orderPayload.items.length) {
-        setLoading(false);
-        notify({ severity: 'error', message: 'Unable to place order: missing product information.' });
-        return;
-      }
-
-      const { data } = await withRetry(() => apiClient.post('checkout/create-order', orderPayload));
-
-      const normalizedEmail = formData.email?.trim() || '';
-
-      setLoading(false);
-      setOrderCreated(true);
-      onOrderComplete?.();
-
-      // If user checked "Save this address for future orders", save to account
-      if (deliveryInfo?.saveAddressData && localStorage.getItem('MERNEcommerceToken')) {
-        apiClient.post('address', deliveryInfo.saveAddressData).catch(err => {
-          console.warn('Auto-save address error:', err);
-        });
-      }
-
-      if (data?.orderNumber) {
-        try {
-          setUserItem('fusionLastOrder', { orderNumber: data.orderNumber, email: normalizedEmail });
-        } catch (storageError) {
-          console.warn('Unable to persist last order reference', storageError);
-        }
-      }
-
-      notify({ severity: 'success', message: 'Order placed successfully! Redirecting…' });
-
-      navigate('/order-success', {
-        state: {
-          orderNumber: data?.orderNumber,
-          email: normalizedEmail,
-          estimatedDelivery: data?.estimatedDelivery,
-          items: data?.items,
-          total: data?.total,
-        },
-      });
-    } catch (error) {
-      console.error('Error creating order:', error);
-      setLoading(false);
-      const message = error?.response?.data?.error || 'Something went wrong while placing your order.';
-      setErrorMessage(message);
-      notify({ severity: 'error', message });
-    }
-  };
-
   const itemsToShow = cartItems.filter(item => {
     const id = item._id || item.id;
     return id && selectedItems.has(id);
   });
-  const total = itemsToShow.reduce((sum, item) => sum + (item.price || 0), 0);
+  const total = itemsToShow.reduce((sum, item) => sum + (item.price || 0) * (item.quantity || 1), 0);
   const allSelected = cartItems.every(item => selectedItems.has(item._id || item.id));
 
   const toggleItem = id => {
@@ -330,11 +242,6 @@ function Checkout({ cartItems = [], onOrderComplete }) {
           </Paper>
         )}
 
-        {orderCreated ? (
-          <Typography variant="h5" gutterBottom>
-            Thank you for your order! You will be redirected shortly.
-          </Typography>
-        ) : (
           <>
             {/* Payment Method Selector */}
             <Paper elevation={0} sx={{ mb: 4, borderRadius: 3, p: 3, background: 'rgba(0,0,0,0.02)' }}>
@@ -378,20 +285,10 @@ function Checkout({ cartItems = [], onOrderComplete }) {
 
             <Divider sx={{ mb: 3 }} />
 
-            {loading && <CircularProgress sx={{ mb: 3 }} />}
-            {errorMessage && (
-              <Typography color="error" sx={{ display: 'none' }}>
-                {errorMessage}
-              </Typography>
-            )}
-
             {/* Delivery Address Section (Saved Addresses or New / Guest) */}
             <CheckoutAddressSection onChange={setDeliveryInfo} />
 
             {/* Render selected payment form */}
-            {paymentMethod === 'card' ? (
-              <CheckoutForm onSubmit={handleSubmit} submitting={loading} deliveryInfo={deliveryInfo} />
-            ) : (
               <RazorpayCheckout
                 cartItems={cartItems}
                 selectedItems={selectedItems}
@@ -399,14 +296,12 @@ function Checkout({ cartItems = [], onOrderComplete }) {
                 navigate={navigate}
                 deliveryInfo={deliveryInfo}
               />
-            )}
 
             <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 2, color: 'text.secondary' }}>
               <LockIcon fontSize="small" />
               <Typography variant="caption">Payments processed securely. We never store your card details.</Typography>
             </Stack>
           </>
-        )}
       </Paper>
     </Container>
   );

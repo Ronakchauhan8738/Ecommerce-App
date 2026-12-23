@@ -1,6 +1,9 @@
 const mongoose = require('mongoose');
 
 const UserSchema = new mongoose.Schema({
+  role: { type: String, enum: ['CUSTOMER', 'ADMIN'], default: 'CUSTOMER' },
+  sessionVersion: { type: Number, default: 0 },
+  disabled: { type: Boolean, default: false },
   name: {
     type: String,
     required: true
@@ -22,6 +25,8 @@ const UserSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
+  resetDigest: { type: String, select: false },
+  resetExpires: { type: Date, select: false },
   emailVerified: {
     type: Boolean,
     default: false

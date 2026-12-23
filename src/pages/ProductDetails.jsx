@@ -55,7 +55,7 @@ function SimilarProductsError({ onRetry }) {
       }
     >
       <AlertTitle>Similar products unavailable</AlertTitle>
-      We couldn’t load recommendations right now. This often happens when the vector database is unreachable. Please try again shortly.
+      We couldn’t load recommendations right now. Please try again shortly.
       <Box sx={{ mt: 1 }}>
         <Button
           size="small"

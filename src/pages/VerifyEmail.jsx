@@ -119,6 +119,8 @@ function VerifyEmail() {
       const { data } = await apiClient.post('auth/resend-otp', { email });
       if (data.devOtp) {
         setDevOtp(data.devOtp);
+      } else {
+        setDevOtp('');
       }
       setEmailSent(data.emailSent);
       notify({
@@ -202,7 +204,7 @@ function VerifyEmail() {
                   {devOtp}
                 </Typography>
                 <Typography variant="caption" color="text.secondary" display="block">
-                  SMTP is not configured in backend/.env. Use this code to verify.
+                  Email delivery is not configured. Use this local code to verify.
                 </Typography>
               </Alert>
             )}
@@ -294,7 +296,7 @@ function VerifyEmail() {
             <Divider sx={{ my: 3 }} />
 
             <Typography variant="caption" color="text.secondary" display="block">
-              ℹ️ To receive real verification emails in your Gmail inbox, add your Gmail address and a 16-character Google App Password in <code>backend/.env</code>.
+              Verification codes are sent to your email when SMTP is configured on the server.
             </Typography>
           </>
         )}

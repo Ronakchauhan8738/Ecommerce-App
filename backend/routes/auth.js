@@ -7,10 +7,13 @@ const User = require('../models/user');
 const Otp = require('../models/otp');
 const Order = require('../models/order');
 const auth = require('../middleware/auth');
-const { sendOtpEmail, verifySmtpConnection } = require('../services/emailService');
+const { sendOtpEmail, getTransporter, verifySmtpConnection } = require('../services/emailService');
 const router = express.Router();
 
-const JWT_SECRET = process.env.JWT_SECRET;
+const getJwtSecret = () => {
+  if (!process.env.JWT_SECRET) throw new Error('JWT_SECRET is not configured');
+  return process.env.JWT_SECRET;
+};
 
 // Generate a 6-digit OTP
 function generateOtp() {
@@ -150,16 +153,17 @@ router.post(
       const payload = {
         user: {
           id: user.id,
+          sessionVersion: user.sessionVersion || 0,
         },
       };
 
-      jwt.sign(payload, JWT_SECRET, { expiresIn: '48h' }, (err, token) => {
+      jwt.sign(payload, getJwtSecret(), { expiresIn: '48h' }, (err, token) => {
         if (err) throw err;
         res.json({
           token,
           emailVerified: false,
           emailSent: Boolean(emailResult?.sent),
-          devOtp: emailResult?.devOtp || undefined,
+          devOtp: process.env.NODE_ENV === 'development' && process.env.ALLOW_DEV_OTP === 'true' ? emailResult?.devOtp : undefined,
           devNotice: emailResult?.sent ? undefined : emailResult?.reason,
         });
       });
@@ -225,17 +229,18 @@ router.post('/login', [check('email', 'Please include a valid email').isEmail(),
     }
 
     const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) {
+    if (!isMatch || user.disabled) {
       return res.status(400).json({ msg: 'Invalid credentials' });
     }
 
     const payload = {
       user: {
         id: user.id,
+          sessionVersion: user.sessionVersion || 0,
       },
     };
 
-    jwt.sign(payload, JWT_SECRET, { expiresIn: '48h' }, (err, token) => {
+    jwt.sign(payload, getJwtSecret(), { expiresIn: '48h' }, (err, token) => {
       if (err) throw err;
       res.json({ token, emailVerified: user.emailVerified });
     });
@@ -264,24 +269,20 @@ router.post(
     const { email, otp } = req.body;
 
     try {
-      const otpRecord = await Otp.findOne({ email });
+      const otpRecord = await Otp.findOneAndUpdate(
+        { email, createdAt: { $gt: new Date(Date.now() - 600000) }, attempts: { $lt: 5 } },
+        { $inc: { attempts: 1 } },
+        { new: true }
+      );
 
       if (!otpRecord) {
         return res.status(400).json({ msg: 'OTP has expired or does not exist. Please request a new one.' });
-      }
-
-      // Check attempt limit
-      if (otpRecord.attempts >= 5) {
-        await Otp.deleteOne({ _id: otpRecord._id });
-        return res.status(429).json({ msg: 'Too many failed attempts. Please request a new OTP.' });
       }
 
       // Verify OTP
       const isValid = await bcrypt.compare(otp, otpRecord.otp);
 
       if (!isValid) {
-        otpRecord.attempts += 1;
-        await otpRecord.save();
         const remaining = 5 - otpRecord.attempts;
         return res.status(400).json({
           msg: `Invalid OTP. ${remaining} attempt${remaining !== 1 ? 's' : ''} remaining.`,
@@ -364,9 +365,9 @@ router.post(
       res.json({
         msg: emailResult?.sent
           ? 'A new OTP has been sent to your email.'
-          : 'SMTP not configured in backend/.env. Check server terminal for OTP.',
+          : emailResult?.isDev ? 'Development code is shown on this page.' : 'Email delivery is unavailable. Configure SMTP in backend/.env.',
         emailSent: Boolean(emailResult?.sent),
-        devOtp: emailResult?.devOtp || undefined,
+        devOtp: process.env.NODE_ENV === 'development' && process.env.ALLOW_DEV_OTP === 'true' ? emailResult?.devOtp : undefined,
         devNotice: emailResult?.sent ? undefined : emailResult?.reason,
       });
     } catch (err) {
@@ -490,12 +491,13 @@ router.put(
       }
 
       const isMatch = await bcrypt.compare(currentPassword, user.password);
-      if (!isMatch) {
+      if (!isMatch || user.disabled) {
         return res.status(400).json({ msg: 'Current password is incorrect.' });
       }
 
       const salt = await bcrypt.genSalt(10);
       user.password = await bcrypt.hash(newPassword, salt);
+      user.sessionVersion = (user.sessionVersion || 0) + 1;
       await user.save();
 
       res.json({ msg: 'Password changed successfully.' });
@@ -517,12 +519,7 @@ router.get('/my-orders', auth, async (req, res) => {
       return res.status(404).json({ msg: 'User not found' });
     }
 
-    const orders = await Order.find({
-      $or: [
-        { user: req.user.id },
-        { email: user.email.toLowerCase() },
-      ],
-    })
+    const orders = await Order.find({ user: req.user.id }).select('-razorpaySignature')
       .sort({ createdAt: -1 })
       .lean();
 
@@ -569,13 +566,21 @@ router.post('/verify-email', [check('email', 'Please include a valid email').isE
   const { email } = req.body;
 
   try {
-    let user = await User.findOne({ email });
-
-    if (!user) {
-      return res.status(400).json({ msg: 'Invalid email. User not found' });
+    const origin = process.env.STOREFRONT_ORIGIN;
+    const transport = getTransporter();
+    if (!origin || !transport) return res.status(503).json({ msg: 'Password recovery is temporarily unavailable' });
+    const token = crypto.randomBytes(32).toString('hex');
+    const digest = crypto.createHash('sha256').update(token).digest('hex');
+    const user = await User.findOneAndUpdate({ email, $or: [
+      { resetExpires: { $exists: false } }, { resetExpires: { $lt: new Date(Date.now() + 9 * 60000) } }
+    ] }, { resetDigest: digest, resetExpires: new Date(Date.now() + 10 * 60000) });
+    if (user) {
+      const link = new URL('/reset-password', origin);
+      link.hash = token;
+      await transport.sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER, to: user.email,
+        subject: 'Reset your Fusion Electronics password', text: 'Open this link within ten minutes: ' + link.href });
     }
-
-    res.json({ msg: 'Email is valid, you can proceed to reset your password' });
+    res.json({ msg: 'If the account exists, check your email for a reset link.' });
   } catch (err) {
     console.error(err.message);
     res.status(500).send('Server error');
@@ -625,15 +630,17 @@ router.post(
     const { email, password } = req.body;
 
     try {
-      let user = await User.findOne({ email });
-
-      if (!user) {
-        return res.status(400).json({ msg: 'Invalid email. User not found' });
+      const token = req.body.token;
+      if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) {
+        return res.status(400).json({ msg: 'Invalid or expired reset link' });
       }
-
-      const salt = await bcrypt.genSalt(10);
-      user.password = await bcrypt.hash(password, salt);
-      await user.save();
+      const resetDigest = crypto.createHash('sha256').update(token).digest('hex');
+      const filter = { email, resetDigest, resetExpires: { $gt: new Date() } };
+      if (!await User.exists(filter)) return res.status(400).json({ msg: 'Invalid or expired reset link' });
+      const hash = await bcrypt.hash(password, 10);
+      filter.resetExpires.$gt = new Date();
+      const result = await User.updateOne(filter, { $set: { password: hash }, $inc: { sessionVersion: 1 }, $unset: { resetDigest: '', resetExpires: '' } });
+      if (!result.modifiedCount) return res.status(400).json({ msg: 'Invalid or expired reset link' });
 
       res.json({ msg: 'Password successfully reset' });
     } catch (err) {
@@ -642,5 +649,14 @@ router.post(
     }
   }
 );
+
+router.post('/logout', auth, async (req, res, next) => {
+  try {
+    await User.updateOne({ _id: req.user.id }, { $inc: { sessionVersion: 1 } });
+    res.json({ msg: 'Sessions revoked' });
+  } catch (error) {
+    next(error);
+  }
+});
 
 module.exports = router;

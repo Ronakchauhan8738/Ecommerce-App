@@ -31,7 +31,7 @@ function ResetPassword() {
 
     try {
       // Make request to reset password
-      await apiClient.post('auth/reset-password', { email, password });
+      await apiClient.post('auth/reset-password', { email, password, token: window.location.hash.slice(1) });
       setSuccess('Password successfully reset. Redirecting to login...');
       notify({ severity: 'success', message: 'Password updated! Sign in with your new credentials.' });
       setTimeout(() => navigate('/login'), 1200);

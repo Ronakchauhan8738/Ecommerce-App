@@ -64,7 +64,7 @@ const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  *         description: Validation error
  */
 
-router.post('/track', async (req, res) => {
+router.post('/track', require('../middleware/auth'), async (req, res) => {
   try {
     const { orderNumber, email } = req.body || {};
 
@@ -83,27 +83,11 @@ router.post('/track', async (req, res) => {
       return res.status(400).json({ error: 'Invalid email format.' });
     }
 
-    const order = await Order.findOne({ orderNumber: normalizedOrderNumber, email: normalizedEmail });
+    const order = await Order.findOne({ user: req.user.id, orderNumber: normalizedOrderNumber, email: normalizedEmail });
 
     if (!order) {
       return res.status(404).json({ error: 'Order not found. Double-check your email and order number.' });
     }
-
-    order.ensureInitialStatus();
-
-    let advanced = false;
-    if (order.statusIndex < Order.STATUS_FLOW.length - 1) {
-      const shouldAdvance = order.statusHistory.length > 1 ? Math.random() < 0.75 : Math.random() < 0.35;
-      if (shouldAdvance) {
-        advanced = order.advanceStatus();
-      }
-    }
-
-    if (advanced) {
-      order.markModified('statusHistory');
-    }
-
-    await order.save();
 
     const responsePayload = {
       orderNumber: order.orderNumber,

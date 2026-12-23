@@ -1,5 +1,6 @@
+import Admin from './pages/Admin';
 import * as React from 'react';
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { Box, Container, CssBaseline } from '@mui/material';
 import { createTheme, ThemeProvider } from '@mui/material/styles';
 import NavigationBar from './components/NavigationBar';
@@ -100,6 +101,11 @@ const theme = createTheme({
     },
   },
 });
+
+function StorefrontOnly({ children }) {
+  const { pathname } = useLocation();
+  return pathname === '/admin' || pathname.startsWith('/admin/') ? null : children;
+}
 
 function App() {
   const [products, setProducts] = React.useState([]);
@@ -294,10 +300,11 @@ function App() {
       <CssBaseline />
       <BrowserRouter>
         <ScrollToTop />
-        <NavigationBar cartItemCount={cart.length} />
+        <StorefrontOnly><NavigationBar cartItemCount={cart.length} /></StorefrontOnly>
         <Box component="main" sx={{ minHeight: 'calc(100vh - 200px)' }}>
           <Container maxWidth="xl" sx={{ pb: 8 }}>
             <Routes>
+              <Route path="/admin/*" element={<Admin />} />
               <Route path="/" element={<Home products={products} loading={loading} error={error} addToCart={addToCart} />} />
 
               <Route path="/shop" element={<Shop products={products} addToCart={addToCart} loading={loading} error={error} />} />
@@ -338,7 +345,7 @@ function App() {
             </Routes>
           </Container>
         </Box>
-        <Footer />
+        <StorefrontOnly><Footer /></StorefrontOnly>
       </BrowserRouter>
     </ThemeProvider>
   );

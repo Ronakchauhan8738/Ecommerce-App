@@ -2,8 +2,6 @@ const express = require('express');
 const bodyParser = require('body-parser');
 const request = require('supertest');
 
-const authRouter = require('../routes/auth');
-
 jest.mock('bcryptjs');
 jest.mock('jsonwebtoken');
 jest.mock('../models/user');
@@ -17,18 +15,20 @@ jest.mock('../models/otp', () => {
 });
 jest.mock('../services/emailService', () => ({
   sendOtpEmail: jest.fn().mockResolvedValue({ sent: false, isDev: true, devOtp: '123456' }),
-  sendPasswordResetEmail: jest.fn().mockResolvedValue({ sent: false }),
+  getTransporter: jest.fn(() => ({ sendMail: jest.fn().mockResolvedValue({}) })),
 }));
 
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const User = require('../models/user');
+const authRouter = require('../routes/auth');
 
 describe('Auth API', () => {
   let app;
 
   beforeAll(() => {
     process.env.JWT_SECRET = 'testsecret';
+    process.env.STOREFRONT_ORIGIN = 'https://store.example';
     // default mocks
     bcrypt.genSalt.mockResolvedValue('salt');
     bcrypt.hash.mockImplementation((pw, salt) => Promise.resolve(`hashed-${pw}`));
@@ -117,12 +117,12 @@ describe('Auth API', () => {
 
   describe('POST /api/auth/verify-email', () => {
     it('200 → email exists', async () => {
-      User.findOne.mockResolvedValue({ id: 'u1' });
+      User.findOneAndUpdate.mockResolvedValue({ id: 'u1', email: 'found@e.com' });
       const res = await request(app)
         .post('/api/auth/verify-email')
         .send({ email: 'found@e.com' });
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ msg: 'Email is valid, you can proceed to reset your password' });
+      expect(res.body).toEqual({ msg: 'If the account exists, check your email for a reset link.' });
     });
 
     it('400 → validation error', async () => {
@@ -133,26 +133,27 @@ describe('Auth API', () => {
       expect(res.body.errors).toBeInstanceOf(Array);
     });
 
-    it('400 → not found', async () => {
-      User.findOne.mockResolvedValue(null);
+    it('200 → missing account receives the same response', async () => {
+      User.findOneAndUpdate.mockResolvedValue(null);
       const res = await request(app)
         .post('/api/auth/verify-email')
         .send({ email: 'no@one.com' });
-      expect(res.status).toBe(400);
-      expect(res.body).toEqual({ msg: 'Invalid email. User not found' });
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ msg: 'If the account exists, check your email for a reset link.' });
     });
   });
 
   describe('POST /api/auth/reset-password', () => {
     it('200 → reset success', async () => {
-      User.findOne.mockResolvedValue({ id: 'u1', save: User.prototype.save });
+      User.exists.mockResolvedValue({ _id: 'u1' });
+      User.updateOne.mockResolvedValue({ modifiedCount: 1 });
       const res = await request(app)
         .post('/api/auth/reset-password')
-        .send({ email: 'e@x.com', password: 'newpass123' });
+        .send({ email: 'e@x.com', password: 'newpass123', token: 'a'.repeat(64) });
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ msg: 'Password successfully reset' });
-      expect(bcrypt.hash).toHaveBeenCalledWith('newpass123', 'salt');
-      expect(User.prototype.save).toHaveBeenCalled();
+      expect(bcrypt.hash).toHaveBeenCalledWith('newpass123', 10);
+      expect(User.updateOne).toHaveBeenCalledWith(expect.objectContaining({ resetDigest: expect.any(String) }), expect.objectContaining({ $inc: { sessionVersion: 1 } }));
     });
 
     it('400 → validation error', async () => {
@@ -169,7 +170,7 @@ describe('Auth API', () => {
         .post('/api/auth/reset-password')
         .send({ email: 'no@one.com', password: 'abcdef' });
       expect(res.status).toBe(400);
-      expect(res.body).toEqual({ msg: 'Invalid email. User not found' });
+      expect(res.body).toEqual({ msg: 'Invalid or expired reset link' });
     });
   });
 });

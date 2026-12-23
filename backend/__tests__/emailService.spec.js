@@ -1,7 +1,6 @@
+jest.mock('nodemailer', () => ({ createTransport: jest.fn() }));
 const nodemailer = require('nodemailer');
 const { getTransporter, verifySmtpConnection, sendOtpEmail } = require('../services/emailService');
-
-jest.mock('nodemailer');
 
 describe('emailService', () => {
   const originalEnv = process.env;

@@ -160,7 +160,7 @@ function RecommendedError({ error, onRetry }) {
       }
     >
       <AlertTitle>Recommendations unavailable</AlertTitle>
-      We couldn’t load personalized picks right now. This often happens when the vector service is unreachable. Please try again shortly.
+      We couldn’t load personalized picks right now. Please try again shortly.
       <Box sx={{ mt: 1 }}>
         <Button
           size="small"

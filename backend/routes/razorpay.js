@@ -2,13 +2,15 @@ const express = require('express');
 const crypto = require('crypto');
 const { randomInt } = require('crypto');
 const mongoose = require('mongoose');
-const jwt = require('jsonwebtoken');
+const auth = require('../middleware/auth');
 const Razorpay = require('razorpay');
 const Product = require('../models/product');
 const Order = require('../models/order');
-const Cart = require('../models/cart');
+const { reserveOrder } = require('../services/inventoryService');
 
 const router = express.Router();
+
+router.use(auth);
 
 const STATUS_FLOW = Order.STATUS_FLOW || [];
 const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -46,7 +48,7 @@ router.post('/create-order', async (req, res) => {
     const { items, name, email, shippingAddress } = req.body;
 
     // Validate required fields (no card fields needed for Razorpay)
-    if (!Array.isArray(items) || !items.length || !name || !email || !shippingAddress) {
+    if (!Array.isArray(items) || !items.length || items.length > 100 || !name || !email || !shippingAddress) {
       return res.status(400).json({ error: 'Missing required fields' });
     }
 
@@ -66,7 +68,10 @@ router.post('/create-order', async (req, res) => {
     const normalizedItems = [];
     for (const item of items) {
       const productId = item?.productId || item?.id;
-      const quantity = Number.isInteger(item?.quantity) && item.quantity > 0 ? item.quantity : 1;
+      const quantity = item?.quantity;
+      if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1000) {
+        return res.status(400).json({ error: 'Quantity must be an integer between 1 and 1000' });
+      }
 
       if (!productId || !mongoose.Types.ObjectId.isValid(productId)) {
         return res.status(400).json({ error: 'Invalid product reference in order payload.' });
@@ -101,6 +106,10 @@ router.post('/create-order', async (req, res) => {
     // Amount in paise (smallest currency unit for INR)
     const amountInPaise = Math.round(orderTotal * 90 * 100);
 
+    if (!Number.isSafeInteger(amountInPaise) || amountInPaise < 100) {
+      return res.status(400).json({ error: 'Invalid order amount' });
+    }
+
     // Create Razorpay order
     const razorpay = getRazorpayInstance();
     const razorpayOrder = await razorpay.orders.create({
@@ -113,17 +122,6 @@ router.post('/create-order', async (req, res) => {
     const orderNumber = await generateOrderNumber();
     const estimatedDelivery = new Date(Date.now() + randomInt(2, 6) * 24 * 60 * 60 * 1000);
 
-    let userId = null;
-    const token = req.header('x-auth-token');
-    if (token) {
-      try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        userId = decoded.user?.id || null;
-      } catch (e) {
-        // optional auth
-      }
-    }
-
     const orderPayload = {
       orderNumber,
       email: trimmedEmail.toLowerCase(),
@@ -132,18 +130,15 @@ router.post('/create-order', async (req, res) => {
       items: orderItems,
       total: orderTotal,
       estimatedDelivery,
+      user: req.user.id,
+      amountPaise: amountInPaise,
       paymentMethod: 'razorpay',
       paymentStatus: 'pending',
       razorpayOrderId: razorpayOrder.id,
     };
-    if (userId) {
-      orderPayload.user = userId;
-    }
 
-    const order = new Order(orderPayload);
 
-    order.ensureInitialStatus();
-    await order.save();
+    const order = await reserveOrder(orderPayload);
 
     res.status(201).json({
       razorpayOrderId: razorpayOrder.id,
@@ -155,7 +150,7 @@ router.post('/create-order', async (req, res) => {
     });
   } catch (error) {
     console.error('Error creating Razorpay order:', error);
-    res.status(500).json({ error: error.message || 'Failed to create Razorpay order' });
+    res.status(error.status || 500).json({ error: error.status === 409 ? error.message : 'Failed to create Razorpay order' });
   }
 });
 
@@ -167,7 +162,7 @@ router.post('/verify-payment', async (req, res) => {
   try {
     const { razorpay_order_id, razorpay_payment_id, razorpay_signature, orderId } = req.body;
 
-    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature || !orderId) {
+    if (![razorpay_order_id, razorpay_payment_id, razorpay_signature, orderId].every(value => typeof value === 'string' && value.length > 0) || !mongoose.isValidObjectId(orderId)) {
       return res.status(400).json({ error: 'Missing required payment verification fields' });
     }
 
@@ -182,35 +177,17 @@ router.post('/verify-payment', async (req, res) => {
       .update(`${razorpay_order_id}|${razorpay_payment_id}`)
       .digest('hex');
 
-    if (expectedSignature !== razorpay_signature) {
-      // Mark order as failed
-      await Order.findByIdAndUpdate(orderId, { paymentStatus: 'failed' });
+    if (typeof razorpay_signature !== 'string' || !/^[a-f0-9]{64}$/.test(razorpay_signature) || !crypto.timingSafeEqual(Buffer.from(expectedSignature), Buffer.from(razorpay_signature))) {
       return res.status(400).json({ error: 'Payment verification failed. Invalid signature.' });
     }
 
-    // Update order as paid
-    const order = await Order.findByIdAndUpdate(
-      orderId,
-      {
-        paymentStatus: 'paid',
-        razorpayPaymentId: razorpay_payment_id,
-        razorpaySignature: razorpay_signature,
-        paidAt: new Date(),
-      },
-      { new: true }
-    );
+    const key = { _id: orderId, user: req.user.id, razorpayOrderId: razorpay_order_id };
+    const pending = await Order.findOne(key);
+    if (!pending) return res.status(404).json({ error: 'Order not found' });
+    const payment = await getRazorpayInstance().payments.fetch(razorpay_payment_id);
+    if (payment.id !== razorpay_payment_id) return res.status(409).json({ error: 'Payment identifier mismatch' });
+    const order = await require('../services/paymentService').settlePayment(pending, payment);
 
-    if (!order) {
-      return res.status(404).json({ error: 'Order not found' });
-    }
-
-    if (order.user) {
-      try {
-        await Cart.findOneAndUpdate({ user: order.user }, { items: [] });
-      } catch (cartErr) {
-        console.warn('Unable to clear user cart after razorpay payment:', cartErr.message);
-      }
-    }
 
     res.status(200).json({
       message: 'Payment verified successfully!',
@@ -223,7 +200,7 @@ router.post('/verify-payment', async (req, res) => {
     });
   } catch (error) {
     console.error('Error verifying Razorpay payment:', error);
-    res.status(500).json({ error: 'Payment verification failed' });
+    res.status(error.status || 500).json({ error: 'Payment verification failed' });
   }
 });
 

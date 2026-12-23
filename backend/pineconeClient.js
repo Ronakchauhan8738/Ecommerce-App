@@ -17,6 +17,7 @@ const getHttpClient = () => {
       headers: {
         'Content-Type': 'application/json',
         'Api-Key': PINECONE_API_KEY,
+        'X-Pinecone-Api-Version': '2025-04',
       },
       timeout: Number(process.env.PINECONE_TIMEOUT_MS || 20000),
     });
@@ -52,12 +53,10 @@ const getNamespaceVectorCount = async (namespace = defaultNamespace) => {
 
 const fetchVectors = async (ids, namespace = defaultNamespace) => {
   if (!Array.isArray(ids) || !ids.length) return {};
-  const { data } = await getHttpClient().post('/vectors/fetch', {
-    ids,
-    namespace,
-    includeMetadata: true,
-    includeValues: true,
-  });
+  const params = new URLSearchParams();
+  ids.forEach(id => params.append('ids', id));
+  params.set('namespace', namespace);
+  const { data } = await getHttpClient().get('/vectors/fetch', { params });
   return data?.vectors || {};
 };
 

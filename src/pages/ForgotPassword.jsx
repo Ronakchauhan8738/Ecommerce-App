@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+
 import { Box, Container, TextField, Typography, Button, CircularProgress, Paper, Stack } from '@mui/material';
 import { apiClient } from '../services/apiClient';
 import { useNotifier } from '../context/NotificationProvider';
@@ -8,7 +8,7 @@ function ForgotPassword() {
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const navigate = useNavigate();
+
   const { notify } = useNotifier();
 
   const handleSubmit = async e => {
@@ -19,8 +19,8 @@ function ForgotPassword() {
     try {
       // Verify email
       await apiClient.post('auth/verify-email', { email });
-      notify({ severity: 'success', message: 'Email verified! Please set your new password.' });
-      setTimeout(() => navigate('/reset-password'), 400);
+      notify({ severity: 'success', message: 'If the account exists, check your email for a reset link.' });
+
     } catch (err) {
       const message = err.response?.data?.msg || 'Failed to verify email';
       setError(message);

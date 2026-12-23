@@ -4,7 +4,7 @@ const ORDER_STATUSES = [
   {
     code: 'ORDER_PLACED',
     label: 'Order placed',
-    description: 'We received your order and secured the inventory in our warehouse.',
+    description: 'We received your order.',
   },
   {
     code: 'PAYMENT_VERIFIED',
@@ -88,6 +88,8 @@ const OrderSchema = new mongoose.Schema(
     shippingAddress: { type: String, required: true },
     items: { type: [OrderItemSchema], default: [] },
     total: { type: Number, required: true, min: 0 },
+    status: { type: String, enum: ['PENDING_PAYMENT', 'PAID', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED', 'FAILED', 'REFUNDED'] },
+    shipment: { carrier: String, trackingNumber: String },
     statusIndex: { type: Number, default: 0 },
     statusHistory: { type: [StatusEntrySchema], default: [] },
     estimatedDelivery: { type: Date },
@@ -96,41 +98,16 @@ const OrderSchema = new mongoose.Schema(
     paymentStatus: { type: String, enum: ['pending', 'paid', 'failed'], default: 'pending' },
     razorpayOrderId: { type: String },
     razorpayPaymentId: { type: String },
-    razorpaySignature: { type: String },
+    amountPaise: Number,
+    inventoryReserved: { type: Boolean, default: false },
     paidAt: { type: Date },
   },
   { timestamps: true }
 );
 
-OrderSchema.methods.advanceStatus = function advanceStatus() {
-  if (this.statusIndex >= ORDER_STATUSES.length - 1) {
-    return false;
-  }
-
-  const remaining = ORDER_STATUSES.length - 1 - this.statusIndex;
-  const maxJump = Math.min(2, remaining);
-  const jump = Math.max(1, Math.floor(Math.random() * (maxJump + 1)));
-  const targetIndex = Math.min(this.statusIndex + jump, ORDER_STATUSES.length - 1);
-
-  const updates = [];
-  for (let i = this.statusIndex + 1; i <= targetIndex; i += 1) {
-    const meta = ORDER_STATUSES[i];
-    updates.push({
-      code: meta.code,
-      label: meta.label,
-      description: meta.description,
-      enteredAt: new Date(),
-    });
-  }
-
-  if (updates.length) {
-    this.statusHistory.push(...updates);
-    this.statusIndex = targetIndex;
-    return true;
-  }
-
-  return false;
-};
+OrderSchema.index({ paymentStatus: 1, paidAt: 1 });
+OrderSchema.index({ user: 1, createdAt: -1 });
+OrderSchema.index({ status: 1, createdAt: -1 });
 
 OrderSchema.methods.ensureInitialStatus = function ensureInitialStatus() {
   if (!this.statusHistory.length) {
